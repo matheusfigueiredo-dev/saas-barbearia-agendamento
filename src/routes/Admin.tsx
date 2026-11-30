@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { getSupabase, setAuthPersistence } from '../lib/supabase'
 import { getBookingColumns, getBookingSchema } from '../lib/bookingsSchema'
 import { generateBusinessSlots } from '../lib/slots'
+import { formatServicePrice, formatTotalPrice, hasStartingPrice, normalizePriceType, type ServicePriceType } from '../lib/servicePricing'
 import { ResponsiveContainer, LineChart, Line, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip, Legend } from 'recharts'
 // Geração de comprovante PDF será carregada dinamicamente apenas quando necessário
 
@@ -23,6 +24,7 @@ export type Service = {
   id?: string
   title: string
   price: number
+  priceType: ServicePriceType
   minutes: number
   image?: string | null
 }
@@ -303,7 +305,7 @@ export default function Admin() {
 function ServicesPanel({ barberId }: { barberId: string | null }) {
   const [items, setItems] = useState<Service[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [form, setForm] = useState<Service>({ title: '', price: 0, minutes: 0, image: '' })
+  const [form, setForm] = useState<Service>({ title: '', price: 0, priceType: 'fixed', minutes: 0, image: '' })
   const [saving, setSaving] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [uploadingImage, setUploadingImage] = useState(false)
@@ -313,7 +315,14 @@ function ServicesPanel({ barberId }: { barberId: string | null }) {
     if (!barberId) return
     const { data, error } = await getSupabase().from('services_catalog').select('*').eq('barber_id', barberId).order('title', { ascending: true })
     if (!error) {
-      const list = ((data as any[]) || []).map(d => ({ id: d.id, title: d.title, price: d.price, minutes: d.minutes, image: d.image || null }))
+      const list = ((data as any[]) || []).map(d => ({
+        id: d.id,
+        title: d.title,
+        price: Number(d.price ?? 0),
+        priceType: normalizePriceType(d.price_type),
+        minutes: Number(d.minutes ?? 0),
+        image: d.image || null
+      }))
       setItems(list)
     }
   }, [barberId])
@@ -358,18 +367,52 @@ function ServicesPanel({ barberId }: { barberId: string | null }) {
     try {
       const supa = getSupabase()
       if (!barberId) throw new Error('Barbeiro autenticado não encontrado.')
-      if (editingId) {
-        const { error } = await supa.from('services_catalog').update({ title: form.title, price: form.price, minutes: form.minutes, image: form.image || null }).eq('id', editingId).eq('barber_id', barberId)
-        if (error) throw error
-      } else {
-        const { error } = await supa.from('services_catalog').insert({ title: form.title, price: form.price, minutes: form.minutes, image: form.image || null, barber_id: barberId })
-        if (error) throw error
+      const basePayload = {
+        title: form.title,
+        price: form.price,
+        minutes: form.minutes,
+        image: form.image || null
       }
-      setForm({ title: '', price: 0, minutes: 0, image: '' })
+      const payloadWithType = { ...basePayload, price_type: form.priceType }
+      const isMissingPriceTypeCol = (err: any) => {
+        const msg = String(err?.message || '').toLowerCase()
+        return err?.code === '42703' || err?.code === 'PGRST204' || msg.includes('price_type')
+      }
+
+      if (editingId) {
+        const { error } = await supa.from('services_catalog').update(payloadWithType).eq('id', editingId).eq('barber_id', barberId)
+        if (error) {
+          if (isMissingPriceTypeCol(error)) {
+            if (form.priceType === 'from') {
+              throw new Error('Execute o script scripts/add-service-price-type.sql no Supabase SQL Editor para habilitar a opção "A partir de".')
+            }
+            const retry = await supa.from('services_catalog').update(basePayload).eq('id', editingId).eq('barber_id', barberId)
+            if (retry.error) throw retry.error
+          } else {
+            throw error
+          }
+        }
+      } else {
+        const { error } = await supa.from('services_catalog').insert({ ...payloadWithType, barber_id: barberId })
+        if (error) {
+          if (isMissingPriceTypeCol(error)) {
+            if (form.priceType === 'from') {
+              throw new Error('Execute o script scripts/add-service-price-type.sql no Supabase SQL Editor para habilitar a opção "A partir de".')
+            }
+            const retry = await supa.from('services_catalog').insert({ ...basePayload, barber_id: barberId })
+            if (retry.error) throw retry.error
+          } else {
+            throw error
+          }
+        }
+      }
+      const g: any = globalThis as any
+      if (g.__svcMetaCache) g.__svcMetaCache.loaded = false
+      setForm({ title: '', price: 0, priceType: 'fixed', minutes: 0, image: '' })
       setEditingId(null)
       await load()
-    } catch (e) {
-      alert('Erro ao salvar serviço')
+    } catch (e: any) {
+      alert(e?.message || 'Erro ao salvar serviço')
     } finally { setSaving(false) }
   }
 
@@ -385,12 +428,41 @@ function ServicesPanel({ barberId }: { barberId: string | null }) {
     <div className="grid gap-4">
       <div className="grid sm:grid-cols-4 gap-2">
         <input value={form.title} onChange={e=>setForm(f=>({ ...f, title: e.target.value }))} placeholder="Título" aria-label="Título do serviço" className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2" />
-  <input type="number" value={form.price === 0 ? '' : form.price} onChange={e=>setForm(f=>({ ...f, price: Number(e.target.value) }))} placeholder="Valor (R$)" aria-label="Valor em reais" className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2" />
-  <input type="number" value={form.minutes === 0 ? '' : form.minutes} onChange={e=>setForm(f=>({ ...f, minutes: Number(e.target.value) }))} placeholder="Tempo (min)" aria-label="Duração em minutos" className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2" />
+        <input type="number" step="0.01" min="0" value={form.price === 0 ? '' : form.price} onChange={e=>setForm(f=>({ ...f, price: Number(e.target.value) }))} placeholder={form.priceType === 'from' ? 'Valor inicial (R$)' : 'Valor fixo (R$)'} aria-label="Valor em reais" className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2" />
+        <input type="number" min="0" value={form.minutes === 0 ? '' : form.minutes} onChange={e=>setForm(f=>({ ...f, minutes: Number(e.target.value) }))} placeholder="Tempo (min)" aria-label="Duração em minutos" className="w-full bg-neutral-950 border border-neutral-800 rounded px-3 py-2" />
         <div className="flex items-center gap-2">
           <input ref={fileInputRef} type="file" accept="image/*" onChange={onFileSelected} className="hidden" />
           <button type="button" onClick={openFilePicker} className="w-full px-3 py-2 rounded bg-neutral-800 border border-neutral-700 hover:bg-neutral-700 text-sm">{uploadingImage ? 'Carregando...' : 'Selecionar imagem'}</button>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-neutral-400">Tipo de preço:</span>
+          <div className="inline-flex rounded-md border border-neutral-800 bg-neutral-900 p-0.5" role="group" aria-label="Tipo de preço do serviço">
+            <button
+              type="button"
+              onClick={() => setForm(f => ({ ...f, priceType: 'fixed' }))}
+              aria-pressed={form.priceType === 'fixed'}
+              className={`px-3 py-1 rounded text-xs font-semibold transition ${form.priceType === 'fixed' ? 'bg-emerald-500 text-black' : 'text-neutral-300 hover:text-white'}`}
+            >
+              Preço fixo
+            </button>
+            <button
+              type="button"
+              onClick={() => setForm(f => ({ ...f, priceType: 'from' }))}
+              aria-pressed={form.priceType === 'from'}
+              className={`px-3 py-1 rounded text-xs font-semibold transition ${form.priceType === 'from' ? 'bg-amber-400 text-black' : 'text-neutral-300 hover:text-white'}`}
+            >
+              A partir de
+            </button>
+          </div>
+        </div>
+        <span className="text-xs text-neutral-400">
+          Exibição:{' '}
+          <strong className={form.priceType === 'from' ? 'text-amber-300' : 'text-emerald-300'}>
+            {formatServicePrice(form.price, form.priceType)}
+          </strong>
+        </span>
       </div>
       {uploadError && (<p className="text-sm text-red-400">{uploadError}</p>)}
       {form.image && (
@@ -404,7 +476,7 @@ function ServicesPanel({ barberId }: { barberId: string | null }) {
       )}
       <div className="flex gap-2">
         <button onClick={save} disabled={saving} className="px-4 py-2 rounded bg-emerald-500 text-black font-semibold disabled:opacity-60">{editingId ? 'Salvar' : 'Adicionar'}</button>
-        {editingId && (<button onClick={()=>{ setEditingId(null); setForm({ title:'', price:0, minutes:0, image:''}) }} className="px-4 py-2 rounded bg-neutral-800 border border-neutral-700">Cancelar</button>)}
+        {editingId && (<button onClick={()=>{ setEditingId(null); setForm({ title:'', price:0, priceType:'fixed', minutes:0, image:''}) }} className="px-4 py-2 rounded bg-neutral-800 border border-neutral-700">Cancelar</button>)}
       </div>
 
       <div className="grid gap-4 w-full">
@@ -416,11 +488,16 @@ function ServicesPanel({ barberId }: { barberId: string | null }) {
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg bg-neutral-800" />
             )}
             <div className="flex-1 min-w-0">
-              <p className="font-semibold text-white text-base sm:text-lg whitespace-normal break-words">{s.title}</p>
-              <p className="text-sm text-neutral-400 whitespace-normal break-words">{s.minutes} min • R$ {Number(s.price||0).toFixed(2)}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-semibold text-white text-base sm:text-lg whitespace-normal break-words">{s.title}</p>
+                <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${s.priceType === 'from' ? 'bg-amber-500/15 text-amber-300 border-amber-400/30' : 'bg-neutral-800/80 text-neutral-300 border-neutral-700'}`}>
+                  {s.priceType === 'from' ? 'A partir de' : 'Preço fixo'}
+                </span>
+              </div>
+              <p className="text-sm text-neutral-400 whitespace-normal break-words">{s.minutes} min • {formatServicePrice(s.price, s.priceType)}</p>
             </div>
             <div className="ml-auto flex flex-col gap-1 items-stretch">
-              <button onClick={()=>{ setEditingId(String(s.id)); setForm({ title: s.title, price: s.price, minutes: s.minutes, image: s.image || '' }) }} className="px-2.5 py-1 rounded bg-neutral-800 border border-neutral-700 text-sm">Editar</button>
+              <button onClick={()=>{ setEditingId(String(s.id)); setForm({ title: s.title, price: s.price, priceType: s.priceType, minutes: s.minutes, image: s.image || '' }) }} className="px-2.5 py-1 rounded bg-neutral-800 border border-neutral-700 text-sm">Editar</button>
               <button onClick={()=>remove(s.id)} className="px-2.5 py-1 rounded bg-red-600 text-sm">Excluir</button>
             </div>
           </div>
@@ -774,13 +851,13 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
   const [avulsoOpen, setAvulsoOpen] = useState(false)
   const [avulsoName, setAvulsoName] = useState('')
   const [avulsoDate, setAvulsoDate] = useState<string>(() => new Date().toISOString().slice(0,10))
-  const [avulsoServices, setAvulsoServices] = useState<{id:string,title:string,price:number,minutes:number}[]>([])
+  const [avulsoServices, setAvulsoServices] = useState<{id:string,title:string,price:number,priceType:ServicePriceType,minutes:number}[]>([])
   const [avulsoSelectedIds, setAvulsoSelectedIds] = useState<string[]>([])
   const [avulsoSaving, setAvulsoSaving] = useState(false)
   const [avulsoConfirm, setAvulsoConfirm] = useState<null | {
     name: string;
     date: string;
-    items: { id:string; title:string; price:number; minutes:number }[];
+    items: { id:string; title:string; price:number; priceType:ServicePriceType; minutes:number }[];
     totalPrice: number;
     totalMinutes: number;
   }>(null)
@@ -882,14 +959,20 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
         const supa = getSupabase()
         const map: Record<string,string> = {}
         // Carrega catálogo oficial
-        const { data, error } = await supa.from('services_catalog').select('id, title, price, minutes').eq('barber_id', barberId)
+        const { data, error } = await supa.from('services_catalog').select('*').eq('barber_id', barberId)
         if (!error && Array.isArray(data)) {
           for (const row of data as any[]) {
             const name = String(row?.title ?? '').trim()
             if (row?.id != null && name) map[String(row.id)] = name
           }
           // Também guarda lista detalhada para Avulso
-          setAvulsoServices(((data as any[])||[]).map(r=>({ id:String(r.id), title:String(r.title||'').trim(), price:Number(r.price||0), minutes:Number(r.minutes||0) })))
+          setAvulsoServices(((data as any[])||[]).map(r=>({
+            id: String(r.id),
+            title: String(r.title||'').trim(),
+            price: Number(r.price||0),
+            priceType: normalizePriceType(r.price_type),
+            minutes: Number(r.minutes||0)
+          })))
         }
         setServiceCatalog(map)
       } catch {}
@@ -1458,7 +1541,7 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
                 </div>
               ) } return null } })()}
               <div className="flex justify-between"><span className="text-neutral-400">Whatsapp</span><span className="text-neutral-200">{selected.phone || '—'}</span></div>
-              <div className="flex justify-between"><span className="text-neutral-400">Preço</span><span className="text-neutral-200">{typeof selected.price==='number' ? `R$ ${selected.price.toFixed(2)}` : '—'}</span></div>
+              <div className="flex justify-between"><span className="text-neutral-400">Preço</span><span className="text-neutral-200">{(() => { if (typeof selected.price !== 'number') return '—'; const d = (selected as any)._raw || {}; const rawList = schema?.servicesJsonCol ? d[schema.servicesJsonCol] : (d.services_json || d.services_detail || d.services_list); const isFrom = Array.isArray(rawList) && hasStartingPrice(rawList); return formatServicePrice(selected.price, isFrom ? 'from' : 'fixed') })()}</span></div>
               <div className="flex justify-between"><span className="text-neutral-400">Duração</span><span className="text-neutral-200">{selected.durationMinutes || 0} min</span></div>
               <div className="flex justify-between"><span className="text-neutral-400">Data</span><span className="text-neutral-200">{selected.date}</span></div>
               <div className="flex justify-between"><span className="text-neutral-400">Status</span><span className="text-neutral-200">{(() => { const d = (selected as any)._raw || {}; if (schema?.statusKind==='boolean' && schema.isCompletedCol) return d[schema.isCompletedCol] ? 'Concluído' : 'Pendente'; if (schema?.statusKind==='text' && schema.statusCol) { const v = String(d[schema.statusCol]||'').toLowerCase(); if (v==='bloqueado') return 'Bloqueado'; return ['concluido','concluído','concluida','concluída','fechado','finalizado'].includes(v) ? 'Concluído' : 'Pendente'; } return '—' })()}</span></div>
@@ -1614,7 +1697,7 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
                     return (
                       <button key={s.id} type="button" onClick={()=> setAvulsoSelectedIds(prev=> prev.includes(s.id)? prev.filter(x=>x!==s.id) : [...prev, s.id])} className={`text-left rounded-md border px-2 py-2 text-sm transition ${active? 'border-purple-500 bg-purple-500/15 text-purple-200' : 'border-neutral-800 bg-neutral-950 hover:bg-neutral-900'}`}>
                         <span className="block font-medium truncate">{s.title}</span>
-                        <span className="block text-[11px] opacity-75">{s.minutes} min • R$ {s.price.toFixed(2)}</span>
+                        <span className="block text-[11px] opacity-75">{s.minutes} min • {formatServicePrice(s.price, s.priceType)}</span>
                       </button>
                     )
                   })}
@@ -1623,7 +1706,7 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
               <div className="flex items-center justify-between text-xs text-neutral-300 mt-1">
                 <span>Selecionados: {avulsoSelectedIds.length}</span>
                 <span>
-                  {(() => { const arr = avulsoServices.filter(s=> avulsoSelectedIds.includes(s.id)); const price = arr.reduce((a,s)=> a + (s.price||0), 0); return `Total: R$ ${price.toFixed(2)}` })()}
+                  {(() => { const arr = avulsoServices.filter(s=> avulsoSelectedIds.includes(s.id)); const price = arr.reduce((a,s)=> a + (s.price||0), 0); return `Total: ${formatTotalPrice(price, arr)}` })()}
                 </span>
               </div>
               <button
@@ -1664,7 +1747,7 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
                     // horário reservado fora da grade de trabalho para não confundir com atendimentos reais
                     payload[cols.timeCol] = await pickAvailableEODTime(avulsoDate)
                     // Preferir services_json quando existir
-                    if (sch.servicesJsonCol) payload[sch.servicesJsonCol] = sel.map(s=> ({ id: s.id, title: s.title, price: s.price, minutes: s.minutes }))
+                    if (sch.servicesJsonCol) payload[sch.servicesJsonCol] = sel.map(s=> ({ id: s.id, title: s.title, price: s.price, price_type: s.priceType, minutes: s.minutes }))
                     // Marca como concluído numa das colunas de status, se houver
                     if (sch.statusKind==='boolean' && sch.isCompletedCol) payload[sch.isCompletedCol] = true
                     if (sch.statusKind==='text' && sch.statusCol) payload[sch.statusCol] = 'avulso'
@@ -1796,12 +1879,12 @@ function BookingsPanel({ barberId, onInitialHydrated }: { barberId: string | nul
                         <p className="font-medium text-purple-200 mb-1">Serviços:</p>
                         <ul className="list-disc list-inside space-y-0.5 text-purple-100/90 max-h-40 overflow-auto pr-1">
                           {avulsoConfirm.items.map((s, i) => (
-                            <li key={i}>{s.title} • {s.minutes} min • R$ {Number(s.price||0).toFixed(2)}</li>
+                            <li key={i}>{s.title} • {s.minutes} min • {formatServicePrice(s.price, s.priceType)}</li>
                           ))}
                         </ul>
                       </div>
                     )}
-                    <p className="text-purple-100/90"><strong>Total:</strong> {avulsoConfirm.totalMinutes} min • R$ {Number(avulsoConfirm.totalPrice||0).toFixed(2)}</p>
+                    <p className="text-purple-100/90"><strong>Total:</strong> {avulsoConfirm.totalMinutes} min • {formatTotalPrice(Number(avulsoConfirm.totalPrice||0), avulsoConfirm.items)}</p>
                   </div>
                 </div>
               </div>
@@ -1912,15 +1995,21 @@ async function generatePdfForBooking(b: Booking) {
   try {
     const { default: jsPDF } = await import('jspdf')
     // Carrega catálogo de serviços (com cache estático por módulo)
-    interface ServiceMeta { id: string; title: string; minutes: number; price: number }
+    interface ServiceMeta { id: string; title: string; minutes: number; price: number; priceType: ServicePriceType }
     const g: any = globalThis as any
     if (!g.__svcMetaCache) g.__svcMetaCache = { loaded: false, list: [] as ServiceMeta[] }
     if (!g.__svcMetaCache.loaded) {
       try {
         const supa = getSupabase()
-        const { data, error } = await supa.from('services_catalog').select('id,title,minutes,price')
+        const { data, error } = await supa.from('services_catalog').select('*')
         if (!error && Array.isArray(data)) {
-          g.__svcMetaCache.list = (data as any[]).map(r => ({ id: String(r.id), title: String(r.title||'').trim(), minutes: Number(r.minutes||0), price: Number(r.price||0) }))
+          g.__svcMetaCache.list = (data as any[]).map(r => ({
+            id: String(r.id),
+            title: String(r.title||'').trim(),
+            minutes: Number(r.minutes||0),
+            price: Number(r.price||0),
+            priceType: normalizePriceType(r.price_type)
+          }))
           g.__svcMetaCache.loaded = true
         }
       } catch {}
@@ -1948,14 +2037,15 @@ async function generatePdfForBooking(b: Booking) {
     cursorY += 28
     // --- Serviços ---
     const raw = (b as any)._raw || {}
-    interface Svc { title: string; minutes: number; price: number }
+    interface Svc { title: string; minutes: number; price: number; priceType?: ServicePriceType }
     let services: Svc[] = []
     // 1. Estruturado
     if (Array.isArray(raw.services_json)) {
       services = raw.services_json.map((s:any)=>({
         title: String(s?.title || s?.name || 'Serviço').replace(/^\s*(AGENDAR|AVULSO)\s*:\s*/i,'').trim() || 'Serviço',
         minutes: Number(s?.minutes || s?.duration || s?.duracao || 0),
-        price: Number(s?.price || s?.valor || 0)
+        price: Number(s?.price || s?.valor || 0),
+        priceType: (s?.priceType || s?.price_type) ? normalizePriceType(s?.priceType ?? s?.price_type) : undefined
       }))
     }
     // 2. Demais chaves
@@ -1973,7 +2063,8 @@ async function generatePdfForBooking(b: Booking) {
           return {
             title: String(it?.title || it?.name || it?.label || '').replace(/^\s*(AGENDAR|AVULSO)\s*:\s*/i,'').trim() || 'Serviço',
             minutes: Number(it?.minutes || it?.duration || it?.duracao || 0),
-            price: Number(it?.price || it?.valor || 0)
+            price: Number(it?.price || it?.valor || 0),
+            priceType: (it?.priceType || it?.price_type) ? normalizePriceType(it?.priceType ?? it?.price_type) : undefined
           }
         }).filter(s=>s.title)
       }
@@ -1992,12 +2083,12 @@ async function generatePdfForBooking(b: Booking) {
       const titleNorm = norm(s.title)
       // Match por título
       const byTitle = catalog.find(c => norm(c.title) === titleNorm)
-      if (byTitle) return { ...s, minutes: byTitle.minutes || s.minutes, price: byTitle.price || s.price }
+      if (byTitle) return { ...s, minutes: byTitle.minutes || s.minutes, price: byTitle.price || s.price, priceType: s.priceType ?? byTitle.priceType }
       // Match por id numérico contido no título (caso título seja id puro)
       const maybeId = s.title && /^\d+$/.test(s.title.trim()) ? s.title.trim() : null
       if (maybeId) {
         const byId = catalog.find(c => c.id === maybeId)
-        if (byId) return { ...s, minutes: byId.minutes || s.minutes, price: byId.price || s.price, title: byId.title || s.title }
+        if (byId) return { ...s, minutes: byId.minutes || s.minutes, price: byId.price || s.price, priceType: s.priceType ?? byId.priceType, title: byId.title || s.title }
       }
       return s
     })
@@ -2047,7 +2138,7 @@ async function generatePdfForBooking(b: Booking) {
         doc.setTextColor(45,55,52)
         doc.text(serviceName, marginX, yMid)
         doc.text(String(s.minutes || 0), marginX + colService, yMid, { align: 'right' })
-        doc.text((s.price||0).toFixed(2), marginX + colService + colMinutes + colPrice, yMid, { align: 'right' })
+        doc.text(s.priceType === 'from' ? `A partir de ${(s.price||0).toFixed(2)}` : (s.price||0).toFixed(2), marginX + colService + colMinutes + colPrice, yMid, { align: 'right' })
         cursorY += rowHeight - 2
       })
       doc.setDrawColor(225,230,228); doc.setLineWidth(0.5); doc.line(marginX - 6, cursorY - 2, marginX - 6 + tableWidth, cursorY - 2)
@@ -2056,9 +2147,9 @@ async function generatePdfForBooking(b: Booking) {
     // Total
     const totalTop = cursorY
     doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setFillColor(230,250,243)
-    doc.roundedRect(marginX - 10, totalTop, 280, 40, 8,8,'F')
+    doc.roundedRect(marginX - 10, totalTop, 320, 40, 8,8,'F')
     doc.setTextColor(20,90,70)
-    doc.text(`Total: ${totalMinutes} min • R$ ${totalPrice.toFixed(2)}`, marginX, totalTop + 24)
+    doc.text(`Total: ${totalMinutes} min • ${formatTotalPrice(totalPrice, services)}`, marginX, totalTop + 24)
     cursorY = totalTop + 60
     doc.setFont('helvetica','normal'); doc.setFontSize(9); doc.setTextColor(120,120,120)
     doc.text('Gerado pelo painel do barbeiro. Obrigado!', marginX, cursorY)

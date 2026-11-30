@@ -5,6 +5,7 @@ import clsx from 'clsx'
 import { getSupabase } from './lib/supabase'
 import { getBookingColumns, getBookingSchema } from './lib/bookingsSchema'
 import { generateAdaptiveBusinessSlots } from './lib/slots'
+import { formatServicePrice, formatTotalPrice, normalizePriceType, type ServicePriceType } from './lib/servicePricing'
 import { BarberSelectionStep } from './components/BarberSelectionStep'
 import { useBarberSelection } from './context/BarberContext'
 import AIChatModal from './components/AIChatModal'
@@ -15,7 +16,7 @@ export default function App() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [now, setNow] = useState(dayjs())
-  type Service = { id: string; title: string; price: number; minutes: number; image?: string | null }
+  type Service = { id: string; title: string; price: number; priceType: ServicePriceType; minutes: number; image?: string | null }
   const [services, setServices] = useState<Service[]>([])
   const [servicesError, setServicesError] = useState<string | null>(null)
   // Permitir múltiplos serviços
@@ -35,7 +36,7 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; type?: 'info' | 'success' | 'warning' | 'error' | 'cancelled'; details?: {
     date?: string;
     time?: string;
-    services?: { title: string; minutes: number; price: number }[];
+    services?: { title: string; minutes: number; price: number; priceType?: ServicePriceType }[];
     totalMinutes?: number;
     totalPrice?: number;
   } } | null>(null)
@@ -154,12 +155,19 @@ export default function App() {
   useEffect(() => {
     let active = true
     async function loadServices() {
-      const { data, error } = await getSupabase().from('services_catalog').select('id, title, price, minutes, image, barber_id').eq('barber_id', selectedBarberId).order('title', { ascending: true })
+      const { data, error } = await getSupabase().from('services_catalog').select('*').eq('barber_id', selectedBarberId).order('title', { ascending: true })
       if (!active) return
       if (error) setServicesError(error.message || 'Falha ao carregar serviços')
       else {
-        type SvcRow = { id: string | number; title: string; price: number; minutes: number; image: string | null; barber_id?: string | null }
-        const arr: Service[] = ((data as SvcRow[]) || []).map((d) => ({ id: String(d.id), title: d.title, price: Number(d.price ?? 0), minutes: Number(d.minutes ?? 0), image: d.image ?? null }))
+        type SvcRow = { id: string | number; title: string; price: number; price_type?: string | null; minutes: number; image: string | null; barber_id?: string | null }
+        const arr: Service[] = ((data as SvcRow[]) || []).map((d) => ({
+          id: String(d.id),
+          title: d.title,
+          price: Number(d.price ?? 0),
+          priceType: normalizePriceType(d.price_type),
+          minutes: Number(d.minutes ?? 0),
+          image: d.image ?? null
+        }))
   setServices(arr)
   if (servicesError) setServicesError(null)
         setServicesReady(true)
@@ -191,7 +199,7 @@ export default function App() {
   function notify(text: string, type: 'info' | 'success' | 'warning' | 'error' | 'cancelled' = 'warning', details?: {
     date?: string;
     time?: string;
-    services?: { title: string; minutes: number; price: number }[];
+    services?: { title: string; minutes: number; price: number; priceType?: ServicePriceType }[];
     totalMinutes?: number;
     totalPrice?: number;
   }) {
@@ -199,7 +207,7 @@ export default function App() {
   }
 
   // Local lookup para minutos/preço reais a partir do catálogo carregado (services state)
-  function servicesStateLookup(titleOrId: string, svcListOverride?: { title: string; minutes: number; price: number }[]) {
+  function servicesStateLookup(titleOrId: string, svcListOverride?: { title: string; minutes: number; price: number; priceType?: ServicePriceType }[]) {
     const norm = (s:string) => s.toLowerCase()
     const catalog = services
     const t = String(titleOrId||'').trim()
@@ -208,7 +216,7 @@ export default function App() {
     let found = catalog.find(c => norm(c.title) === norm(t))
     // Se não achou e for ID numérico
     if (!found && /^\d+$/.test(t)) found = catalog.find(c => c.id === t)
-    return found ? { title: found.title, minutes: found.minutes, price: found.price } : null
+    return found ? { title: found.title, minutes: found.minutes, price: found.price, priceType: found.priceType } : null
   }
 
   async function generatePdfReceipt() {
@@ -276,7 +284,7 @@ export default function App() {
     services = services.map(s => {
       const baseTitle = (s.title || '').trim()
       const found = servicesStateLookup(baseTitle, services)
-      return found ? { ...s, minutes: found.minutes || s.minutes, price: found.price || s.price, title: found.title || s.title } : s
+      return found ? { ...s, minutes: found.minutes || s.minutes, price: found.price || s.price, priceType: s.priceType ?? found.priceType, title: found.title || s.title } : s
     })
     // Fallback distribuição de minutos se todos zero
     if (services.length>0 && services.every(s=>!s.minutes) && (d.totalMinutes||0) > 0) {
@@ -330,7 +338,7 @@ export default function App() {
         if (serviceName.length > maxServiceChars) serviceName = serviceName.slice(0, maxServiceChars - 1) + '…'
         doc.text(serviceName, marginX, yMid)
         doc.text(String(s.minutes || 0), marginX + colService, yMid, { align: 'right' })
-        doc.text((s.price || 0).toFixed(2), marginX + colService + colMinutes + colPrice, yMid, { align: 'right' })
+        doc.text(s.priceType === 'from' ? `A partir de ${(s.price || 0).toFixed(2)}` : (s.price || 0).toFixed(2), marginX + colService + colMinutes + colPrice, yMid, { align: 'right' })
         cursorY += rowHeight - 2
       })
 
@@ -344,14 +352,14 @@ export default function App() {
     // Totals box (reposicionado abaixo da tabela sem sobrepor)
   const computedMinutes = (d.totalMinutes && d.totalMinutes>0) ? d.totalMinutes : services.reduce((a,s)=>a + (s.minutes||0),0)
   const computedPrice = (d.totalPrice && d.totalPrice>0) ? d.totalPrice : services.reduce((a,s)=>a + (s.price||0),0)
-  const totalPriceStr = computedPrice ? computedPrice.toFixed(2) : '-'
+  const totalPriceLabel = computedPrice ? formatTotalPrice(computedPrice, services) : 'R$ -'
     const totalBoxTop = cursorY
     doc.setFont('helvetica','bold')
     doc.setFontSize(12)
     doc.setFillColor(230,250,243)
-    doc.roundedRect(marginX - 10, totalBoxTop, 280, 40, 8,8,'F')
+    doc.roundedRect(marginX - 10, totalBoxTop, 320, 40, 8,8,'F')
     doc.setTextColor(20,90,70)
-  doc.text(`Total: ${computedMinutes || '-'} min • R$ ${totalPriceStr}`, marginX, totalBoxTop + 24)
+  doc.text(`Total: ${computedMinutes || '-'} min • ${totalPriceLabel}`, marginX, totalBoxTop + 24)
     cursorY = totalBoxTop + 60
 
     doc.setFont('helvetica', 'normal')
@@ -669,7 +677,7 @@ export default function App() {
         }
       }
       if (sch && sch.servicesJsonCol) {
-        payload[sch.servicesJsonCol] = selectedServices.map(s => ({ id: s.id, title: s.title, price: s.price, minutes: s.minutes }))
+        payload[sch.servicesJsonCol] = selectedServices.map(s => ({ id: s.id, title: s.title, price: s.price, price_type: s.priceType, minutes: s.minutes }))
       }
   const { error } = await supa.from('bookings').insert([ payload ])
       if (error) {
@@ -683,7 +691,7 @@ export default function App() {
         notify('Segue abaixo as informações do agendamento:', 'success', {
           date: dayjs(date).format('DD/MM/YYYY'),
           time: selectedTime,
-          services: selectedServices.map(s => ({ title: s.title, minutes: s.minutes, price: s.price })),
+          services: selectedServices.map(s => ({ title: s.title, minutes: s.minutes, price: s.price, priceType: s.priceType })),
           totalMinutes,
           totalPrice
         })
@@ -833,13 +841,13 @@ export default function App() {
                             <p className="font-medium text-emerald-200 mb-1">Serviços:</p>
                             <ul className="list-disc list-inside space-y-0.5 text-emerald-100/90 max-h-40 overflow-auto pr-1">
                               {toast.details.services.map((s, i) => (
-                                <li key={i}>{s.title} • {s.minutes} min • R$ {s.price.toFixed(2)}</li>
+                                <li key={i}>{s.title} • {s.minutes} min • {formatServicePrice(s.price, s.priceType)}</li>
                               ))}
                             </ul>
                           </div>
                         )}
                         {(toast.details.totalMinutes != null || toast.details.totalPrice != null) && (
-                          <p className="text-emerald-100/90"><strong>Total:</strong> {toast.details.totalMinutes} min • R$ {toast.details.totalPrice?.toFixed(2)}</p>
+                          <p className="text-emerald-100/90"><strong>Total:</strong> {toast.details.totalMinutes} min • {toast.details.totalPrice != null ? formatTotalPrice(toast.details.totalPrice, toast.details.services) : '—'}</p>
                         )}
                       </div>
                     )}
@@ -1053,7 +1061,7 @@ export default function App() {
                   )}
                   {selectedServices.length>0 && (
                     <>
-                      <span className="rounded-full bg-emerald-500/15 text-emerald-300 px-2 py-0.5">Total: R$ {totalPrice.toFixed(2)}</span>
+                      <span className="rounded-full bg-emerald-500/15 text-emerald-300 px-2 py-0.5">Total: {formatTotalPrice(totalPrice, selectedServices)}</span>
                       <span className="rounded-full bg-emerald-500/15 text-emerald-300 px-2 py-0.5">{totalMinutes} min</span>
                     </>
                   )}
@@ -1088,11 +1096,16 @@ export default function App() {
                         )}
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
                         <div className="absolute bottom-0 left-0 right-0 p-3 flex items-end justify-between gap-2">
-                          <div>
+                          <div className="min-w-0">
                             <p className="font-semibold leading-tight">{s.title}</p>
                             <p className="text-xs text-neutral-300">{s.minutes} min</p>
                           </div>
-                          <span className="text-sm font-semibold bg-black/60 px-2 py-1 rounded">R$ {s.price.toFixed(2)}</span>
+                          <span className="shrink-0 text-right bg-black/70 backdrop-blur-[2px] px-2 py-1 rounded leading-tight">
+                            {s.priceType === 'from' && (
+                              <span className="block text-[10px] font-medium uppercase tracking-wider text-amber-300">A partir de</span>
+                            )}
+                            <span className="text-sm font-semibold whitespace-nowrap">R$ {s.price.toFixed(2)}</span>
+                          </span>
                         </div>
                         {active && (
                           <div className="absolute top-2 right-2 rounded-full bg-emerald-500 text-black text-[10px] font-bold px-2 py-1 shadow">Selecionado</div>
@@ -1145,11 +1158,15 @@ export default function App() {
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
                               <span className="block truncate font-medium leading-tight text-white">{s.title}</span>
-                              <span className="mt-0.5 block text-[11px] uppercase tracking-[0.24em] text-neutral-400">Serviço selecionado</span>
+                              <span className="mt-0.5 block text-[11px] uppercase tracking-[0.24em] text-neutral-400">
+                                {s.priceType === 'from' ? 'Valor a partir de' : 'Serviço selecionado'}
+                              </span>
                             </div>
                             <div className="flex shrink-0 flex-col items-end text-right">
                               <span className="text-[11px] uppercase tracking-[0.24em] text-neutral-400">{s.minutes} min</span>
-                              <span className="mt-1 text-sm font-semibold text-emerald-300">R$ {s.price.toFixed(2)}</span>
+                              <span className={`mt-1 text-sm font-semibold ${s.priceType === 'from' ? 'text-amber-300' : 'text-emerald-300'}`}>
+                                {formatServicePrice(s.price, s.priceType)}
+                              </span>
                             </div>
                           </div>
                         </li>
@@ -1162,7 +1179,7 @@ export default function App() {
                       </div>
                       <div className="rounded-md border border-emerald-400/15 bg-black/10 px-2 py-2">
                         <span className="block text-[11px] uppercase tracking-[0.24em] text-emerald-200/90">Valor total</span>
-                        <span className="mt-1 block text-base font-semibold text-white">R$ {totalPrice.toFixed(2)}</span>
+                        <span className="mt-1 block text-base font-semibold text-white">{formatTotalPrice(totalPrice, selectedServices)}</span>
                       </div>
                     </div>
                   </section>

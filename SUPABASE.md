@@ -22,6 +22,11 @@ Siga estes passos no painel do Supabase para substituir o Firebase:
 - Ele troca a constraint global `(date, time)` por `(date, time, barber_id)`, permitindo que barbeiros diferentes atendam no mesmo horário.
 - O script é idempotente e não apaga agendamentos.
 
+3.2) Habilite tipo de preço dos serviços ("Preço fixo" / "A partir de")
+- No SQL Editor, execute `scripts/add-service-price-type.sql`.
+- Ele adiciona a coluna `price_type` (`'fixed'` ou `'from'`, padrão `'fixed'`) na tabela `public.services_catalog`.
+- O script é idempotente e preserva todos os serviços existentes como preço fixo.
+
 4) Autenticação (barbeiro)
 - Em Authentication → Providers, mantenha Email habilitado.
 - Garanta que os dois usuários existentes no Auth estejam vinculados às linhas da tabela `barbers`.
