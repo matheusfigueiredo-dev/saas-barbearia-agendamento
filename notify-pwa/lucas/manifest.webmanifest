@@ -1,0 +1,22 @@
+{
+  "id": "/notify/lucas/",
+  "name": "Notificações — Lucas Dantas",
+  "short_name": "Notif. Lucas",
+  "start_url": "/notify/lucas/",
+  "scope": "/notify/lucas/",
+  "display": "standalone",
+  "background_color": "#0f0f0f",
+  "theme_color": "#0f0f0f",
+  "icons": [
+    {
+      "src": "/notify/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/notify/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

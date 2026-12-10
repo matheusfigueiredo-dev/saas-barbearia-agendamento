@@ -3,36 +3,75 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ativar Notificações | Barbearia</title>
-  <meta name="theme-color" content="#111" />
-  <link rel="manifest" href="./manifest.webmanifest" />
+  <title>Ativar Notificações | Dantas Barber Shop</title>
+  <meta name="theme-color" content="#0f0f0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Barbearia Notif." />
+  <link rel="manifest" href="/notify/manifest.webmanifest" />
   <style>
+    * { box-sizing: border-box; }
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, Helvetica, sans-serif; background:#0f0f0f; color:#eee; margin:0; }
-    .wrap { max-width: 640px; margin: 32px auto; padding: 0 16px; }
-    button { background:#e50914; color:#fff; border:0; border-radius:8px; padding:14px 18px; font-size:16px; cursor:pointer; }
-    button[disabled] { opacity: .5; cursor: not-allowed; }
-    .card { background:#161616; border:1px solid #2a2a2a; border-radius:12px; padding:18px; margin-top:16px; }
-    code { background:#1e1e1e; padding:2px 6px; border-radius:4px; }
+    .wrap { max-width: 640px; margin: 32px auto; padding: 0 16px 32px; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #ccc; line-height: 1.5; }
+    button { background:#10b981; color:#052e16; font-weight:700; border:0; border-radius:10px; padding:14px 18px; font-size:16px; cursor:pointer; width:100%; }
+    button[disabled] { opacity: .45; cursor: not-allowed; }
+    select { width:100%; background:#1e1e1e; color:#fff; border:1px solid #333; border-radius:10px; padding:12px 14px; font-size:16px; margin:8px 0 14px; }
+    .card { background:#161616; border:1px solid #2a2a2a; border-radius:14px; padding:18px; margin-top:16px; }
+    .card-warn { background:#231b0e; border-color:#784f12; }
+    .card-warn h3 { color:#fbbf24; margin-top:0; }
+    .links { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+    .link-btn { display:block; text-align:center; text-decoration:none; background:#1f2937; color:#f9fafb; border:1px solid #374151; border-radius:10px; padding:12px; font-weight:600; }
+    .link-btn:hover { background:#273549; }
+    .status-line { color:#fff; font-weight:600; }
+    .hint { color:#6ee7b7; font-size:14px; margin-top:12px; }
+    label { font-size:14px; color:#a3a3a3; display:block; }
+    ol, ul { padding-left: 20px; color:#d4d4d4; line-height:1.6; }
+    code { background:#1e1e1e; padding:2px 6px; border-radius:4px; color:#e5e7eb; }
   </style>
 </head>
-<body>
+<body data-sw-url="/notify/sw.js">
   <div class="wrap">
     <h1>Ativar Notificações</h1>
-    <p>Toque abaixo para receber avisos de novos agendamentos no seu celular (nome, data e horário).</p>
+    <p>Escolha o barbeiro para receber somente os avisos dos agendamentos dele neste celular.</p>
+
     <div class="card">
-      <p>Status: <span id="status">carregando…</span></p>
-      <button id="btn-enable" disabled>Ativar notificações</button>
-      <p id="hint"></p>
+      <h3 style="margin-top:0;">Atalhos dedicados para iPhone (recomendado)</h3>
+      <p style="margin-bottom:8px;">No iPhone, abra o link específico do barbeiro no Safari e adicione à Tela de Início:</p>
+      <div class="links">
+        <a class="link-btn" href="/notify/lucas/">Lucas Dantas</a>
+        <a class="link-btn" href="/notify/victor/">Victor Emanuel</a>
+      </div>
     </div>
+
+    <div id="ios-install-guide" class="card card-warn" hidden>
+      <h3>Você está no Safari do iPhone</h3>
+      <ol>
+        <li>Abra primeiro o atalho do seu perfil acima (ex.: <strong>Victor Emanuel</strong> ou <strong>Lucas Dantas</strong>).</li>
+        <li>Toque no ícone <strong>Compartilhar</strong> (quadrado com seta para cima).</li>
+        <li>Toque em <strong>Adicionar à Tela de Início</strong> e depois em <strong>Adicionar</strong>.</li>
+        <li>Feche o Safari, abra o ícone criado na Tela de Início e toque em <strong>Ativar notificações</strong>.</li>
+      </ol>
+    </div>
+
     <div class="card">
-      <h3>Como funciona</h3>
+      <label for="barber-select">Barbeiro deste aparelho:</label>
+      <select id="barber-select" aria-label="Barbeiro"></select>
+      <p>Status: <span id="status" class="status-line">carregando…</span></p>
+      <button id="btn-enable" disabled>Ativar notificações</button>
+      <p id="hint" class="hint"></p>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Como funciona</h3>
       <ul>
-        <li>Este app usa Push API + Service Worker (PWA).</li>
-        <li>Você precisa aceitar a permissão de notificações do navegador.</li>
-        <li>Quando um agendamento for criado, o servidor envia um push.</li>
+        <li>Cada barbeiro recebe apenas as notificações dos próprios agendamentos.</li>
+        <li>Você precisa aceitar a permissão de notificações do navegador/iPhone.</li>
+        <li>Quando um cliente agendar com você, o servidor envia o push automaticamente.</li>
       </ul>
     </div>
   </div>
-  <script type="module" src="./main.js"></script>
+  <script type="module" src="/notify/main.js"></script>
 </body>
 </html>

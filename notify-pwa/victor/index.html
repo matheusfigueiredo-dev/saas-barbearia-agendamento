@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Notificações — Victor Emanuel | Dantas Barber Shop</title>
+  <meta name="theme-color" content="#0f0f0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Notif. Victor" />
+  <link rel="manifest" href="/notify/victor/manifest.webmanifest" />
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, Helvetica, sans-serif; background:#0f0f0f; color:#eee; margin:0; }
+    .wrap { max-width: 640px; margin: 32px auto; padding: 0 16px 32px; }
+    .badge { display:inline-block; background:#082f49; color:#38bdf8; border:1px solid #0284c7; border-radius:999px; padding:6px 12px; font-size:13px; font-weight:700; margin-bottom:12px; }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    p { color: #ccc; line-height: 1.5; }
+    button { background:#0ea5e9; color:#082f49; font-weight:700; border:0; border-radius:10px; padding:14px 18px; font-size:16px; cursor:pointer; width:100%; }
+    button[disabled] { opacity: .45; cursor: not-allowed; }
+    .card { background:#161616; border:1px solid #2a2a2a; border-radius:14px; padding:18px; margin-top:16px; }
+    .card-warn { background:#231b0e; border-color:#784f12; }
+    .card-warn h3 { color:#fbbf24; margin-top:0; }
+    .status-line { color:#fff; font-weight:600; }
+    .hint { color:#7dd3fc; font-size:14px; margin-top:12px; }
+    ol, ul { padding-left: 20px; color:#d4d4d4; line-height:1.6; }
+  </style>
+</head>
+<body data-barber-slug="victor" data-barber-name="Victor Emanuel" data-sw-url="/notify/victor/sw.js">
+  <div class="wrap">
+    <span class="badge" id="barber-badge">Victor Emanuel</span>
+    <h1>Notificações do Victor</h1>
+    <p>Ative abaixo para receber no seu iPhone somente os avisos de novos agendamentos feitos para <strong>Victor Emanuel</strong> (nome, data e horário).</p>
+
+    <div id="ios-install-guide" class="card card-warn" hidden>
+      <h3>Antes de ativar no iPhone:</h3>
+      <ol>
+        <li>Toque no botão <strong>Compartilhar</strong> do Safari (quadrado com seta para cima na parte inferior).</li>
+        <li>Role e toque em <strong>Adicionar à Tela de Início</strong> e depois em <strong>Adicionar</strong>.</li>
+        <li>Feche o Safari e abra o ícone <strong>Notif. Victor</strong> direto pela Tela de Início.</li>
+        <li>Dentro do app aberto pela Tela de Início, toque em <strong>Ativar notificações (Victor)</strong> e clique em <strong>Permitir</strong>.</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <p>Status: <span id="status" class="status-line">carregando…</span></p>
+      <button id="btn-enable" disabled>Ativar notificações (Victor)</button>
+      <p id="hint" class="hint"></p>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Como funciona</h3>
+      <ul>
+        <li>As notificações do Victor são separadas das do Lucas.</li>
+        <li>Você receberá um aviso na tela do iPhone sempre que um cliente agendar com você.</li>
+        <li>Após ativar, pode fechar o aplicativo normalmente.</li>
+      </ul>
+    </div>
+  </div>
+  <script type="module" src="/notify/main.js"></script>
+</body>
+</html>
